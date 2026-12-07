@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE = 'golf-swing-analysis-v2';
+const CACHE = 'golf-swing-analysis-v3';
 
 // Everything the app needs. Built from the worker's scope (the folder the
 // service worker lives in), so it works regardless of the hosting path.

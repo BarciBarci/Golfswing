@@ -421,7 +421,12 @@ input[type="range"]:disabled { opacity: 0.5; }
   cursor: pointer;
 }
 
-.chip:hover { background: #262d3b; }
+.chip:not(:disabled):hover { background: #262d3b; }
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 
 .chip.active {
   background: var(--accent);

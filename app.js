@@ -1,7 +1,7 @@
 'use strict';
 
 // App version – keep in sync with CHANGELOG.md and the git tag.
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 // Release name – shown as a badge in the header.
 const APP_EDITION = 'David Edition';
 
@@ -1203,7 +1203,7 @@ function recordTrimmedRange(onProgress) {
 // (no downscaling). The output is video-only (no audio), like the other
 // exports. Every path either resolves with the recorded video or rejects with
 // an error.
-function recordCompositeRange(onProgress) {
+function recordCompositeRange(onProgress, speed) {
   return new Promise((resolve, reject) => {
     const supportsCanvasStream =
       typeof HTMLCanvasElement !== 'undefined' &&
@@ -1260,10 +1260,13 @@ function recordCompositeRange(onProgress) {
     document.body.appendChild(out);
 
     const tol = Math.min(0.4, Math.max(0.05, (e - s) * 0.05));
+    // Play at the Speed setting from the UI so the saved video is slow motion
+    // too (e.g. 0.25×); its duration grows accordingly.
+    const rate = Math.min(1, Math.max(0.1, isFinite(speed) ? speed : 1));
     const prevRate = video.playbackRate;
     const wasMuted = video.muted;
     video.pause();
-    video.playbackRate = 1;
+    video.playbackRate = rate;
     // Muted playback is always allowed, so recording also works on file://
     // pages without a fresh user gesture. (The export is video-only anyway.)
     video.muted = true;
@@ -1350,7 +1353,7 @@ function recordCompositeRange(onProgress) {
       const blob = new Blob(chunks, { type: (rec && rec.mimeType) || mime || 'video/webm' });
       if (!chunks.length || blob.size < 100) settle(null, new Error('timeout'));
       else settle(buildResult(blob), null);
-    }, eFinite ? Math.max(30000, (e - s) * 2000 + 15000) : 120000);
+    }, eFinite ? Math.max(30000, ((e - s) / rate) * 2000 + 15000) : 120000 / rate);
 
     const onTick = () => {
       if (settled) return;
@@ -1364,9 +1367,9 @@ function recordCompositeRange(onProgress) {
         lastPos = pos;
       } else if (pos === lastPos) {
         stallTicks++;
-        // Same stall handling as recordTrimmedRange: give the decoder a moment
-        // to start, treat a stall near the end as the real content ending.
-        const threshold = sawAdvance ? 20 : 180;
+        // Same stall handling as recordTrimmedRange, but scaled by the playback
+        // rate: at 0.1× the media clock advances much more slowly.
+        const threshold = sawAdvance ? Math.max(20, Math.ceil(20 / rate)) : 180;
         if (stallTicks > threshold) {
           if (!sawAdvance) {
             settle(null, new Error('playback'));
@@ -1680,6 +1683,14 @@ function setExportButtonsDisabled(disabled) {
   saveVideoBtn.disabled = disabled;
 }
 
+// The Speed controls must not change the playback rate during an export.
+function setSpeedControlsDisabled(disabled) {
+  speedSlider.disabled = disabled;
+  document.querySelectorAll('.chip').forEach((c) => {
+    c.disabled = disabled;
+  });
+}
+
 async function saveGlf() {
   if (state.recording) return;
   if (!state.sourceBlob) {
@@ -1828,20 +1839,23 @@ function exportOverlayVideo() {
   }
 
   const count = state.overlays.length;
+  const rate = Math.min(1, Math.max(0.1, parseFloat(speedSlider.value) || 1));
   state.recording = true;
   glfStatus.hidden = false;
   glfStatus.textContent = 'Preparing video export…';
   setExportButtonsDisabled(true);
+  setSpeedControlsDisabled(true);
 
   recordCompositeRange((pct, unknownEnd) => {
     glfStatus.textContent = unknownEnd
       ? 'Exporting video… ' + pct + ' s'
       : 'Exporting video… ' + pct + ' %';
-  })
+  }, rate)
     .then(async (result) => {
       const blob = result.blob;
       state.recording = false;
       setExportButtonsDisabled(false);
+      setSpeedControlsDisabled(false);
       downloadBlob(blob, 'golf-swing-overlay.' + extFor(blob.type));
       // Put the playhead back at the start of the exported range so the swing
       // can be watched again right away.
@@ -1858,6 +1872,9 @@ function exportOverlayVideo() {
       // has to adjust the resolution is visible instead of silent.
       const info = await probeVideoSize(blob);
       let msg = 'Video saved' + (count ? ' with ' + count + ' overlay(s)' : '');
+      msg +=
+        ' – ' +
+        (rate < 1 ? parseFloat(rate.toFixed(2)) + '× slow motion' : 'real time');
       if (info && (info.w !== result.srcW || info.h !== result.srcH)) {
         msg +=
           ' – your browser encoded it at ' + info.w + '×' + info.h +
@@ -1872,6 +1889,7 @@ function exportOverlayVideo() {
     .catch((err) => {
       state.recording = false;
       setExportButtonsDisabled(false);
+      setSpeedControlsDisabled(false);
       const code = err && err.message;
       glfStatus.textContent =
         code === 'unsupported'
@@ -2068,6 +2086,7 @@ function init() {
   });
 
   speedSlider.addEventListener('input', () => {
+    if (state.recording) return;
     video.playbackRate = parseFloat(speedSlider.value);
     updateSpeedUI();
   });
@@ -2077,6 +2096,7 @@ function init() {
   });
   document.querySelectorAll('.chip').forEach((ch) =>
     ch.addEventListener('click', () => {
+      if (state.recording) return;
       speedSlider.value = ch.dataset.speed;
       video.playbackRate = parseFloat(ch.dataset.speed);
       updateSpeedUI();

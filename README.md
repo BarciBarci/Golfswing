@@ -8,7 +8,7 @@ The app is a pure **static website** (HTML/CSS/JavaScript, no build step) – it
 runs locally in the browser, on desktop as well as on iPhone/iPad (iOS) and
 Android. **Nothing is uploaded**; all data stays on your device.
 
-**Current version: 1.2.0 “David Edition”** – see [CHANGELOG.md](CHANGELOG.md)
+**Current version: 1.2.1 “David Edition”** – see [CHANGELOG.md](CHANGELOG.md)
 for the version history. The version is shown in the footer of the app and
 maintained in `app.js` (`APP_VERSION`); the edition name is shown as a badge in
 the header.
@@ -27,7 +27,7 @@ the header.
 - ↩ **Undo**, delete individually or all, visibility toggle per element
 - 💾 **Export/import** overlays as JSON (e.g., to share with your coach)
 - 📦 **.glf project format**: save the video together with the trim and all overlays in one file and reopen it later – lossless, because the original video is included
-- 🎬 **Video export with overlays**: save the trimmed swing with all lines and circles **burned into the picture** as a normal video file – ready to share with your coach
+- 🎬 **Video export with overlays**: save the trimmed swing with all lines and circles **burned into the picture** as a normal video file – in the selected **Speed** (slow motion), ready to share with your coach
 - ⌨️ **Keyboard**: `Space` play/pause · `←`/`→` single frame · `L`/`C`/`M` tool · `[`/`]` thickness · `Esc` cancel · `Ctrl+Z` undo
 
 ## Use on your phone (iPhone / Android)
@@ -214,6 +214,9 @@ picture**:
 - It records exactly the **trimmed range** (the whole video if no trim is set)
   and bakes in all visible overlays, including their **time windows** – the
   result looks like the analysis playback.
+- The clip is recorded at the **Speed** setting, so it really plays in slow
+  motion: at **0.25×** a 6‑second swing becomes a ~24‑second video. At **1×** it
+  is real time. The Speed controls are locked while exporting.
 - The export requests the **native resolution of the trimmed video** (e.g.
   1920×1080 in → 1920×1080 out). The final encoded size is up to the
   browser/OS encoder; after saving, the status line reports what was actually
@@ -224,9 +227,8 @@ picture**:
   recording is only a display thumbnail.
 - The format is the same as “Save as file” (**WebM** in Chrome/Firefox, **MP4**
   in Safari). The file is called `golf-swing-overlay.webm`/`.mp4`.
-- Recording happens **in real time**, so exporting a 6‑second swing takes about
-  6 seconds. A progress indicator is shown in the Overlays panel and the export
-  buttons are disabled while it runs.
+- A progress indicator is shown in the Overlays panel, and the export buttons
+  plus the Speed controls are disabled while the recording runs.
 - The video is **video-only** (no audio) and **not editable** – for later
   editing keep using the **.glf** project.
 

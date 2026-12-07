@@ -6,6 +6,15 @@ The current version is defined in `app.js` (`APP_VERSION`) and shown in the
 footer of the app. When releasing: bump `APP_VERSION` here and in `app.js`,
 then create a git tag `vX.Y.Z`.
 
+## [1.2.1] – 2026-12-07
+
+### Fixed
+- **Video export speed:** the burned-in overlay video now plays back at the
+  **Speed** setting instead of always real time. At 0.25× the saved clip is
+  ~4× longer and shows the swing in slow motion (the recording takes that
+  long, too); at 1× it is real time. The Speed controls are locked while
+  exporting so the rate cannot change mid-recording.
+
 ## [1.2.0] – 2026-12-07 – “David Edition”
 
 ### Added
