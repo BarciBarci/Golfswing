@@ -18,7 +18,7 @@
 <body>
 
 <header class="app-header">
-  <h1>⛳ Golf Swing Analysis</h1>
+  <h1>⛳ Golf Swing Analysis <span class="edition" id="app-edition">David Edition</span></h1>
   <button id="new-video-btn" class="btn ghost" hidden>New video</button>
 </header>
 
@@ -42,7 +42,8 @@
         <strong>🎬 Video:</strong> After loading, the video can be <strong>trimmed</strong> –
         the start and the end are cut off. Then you play it in slow motion, draw
         lines and circles on it and save everything as a .glf project. The trimmed
-        video can also be saved separately as a video file (“💾 Save as file”).
+        video can also be saved separately as a video file (“💾 Save as file”) –
+        with or without the lines and circles burned in (“🎬 Save video”).
       </p>
       <p>
         <strong>📦 .glf:</strong> A .glf file contains the <strong>video data together with
@@ -145,7 +146,10 @@
     <aside class="overlay-panel">
       <div class="overlay-header">
         <button id="overlay-toggle" class="overlay-toggle" aria-expanded="false">Overlays (0) ▸</button>
-        <button id="save-glf-btn" class="btn primary">💾 Save .glf</button>
+        <div class="overlay-header-actions">
+          <button id="save-video-btn" class="btn ghost" title="Save the trimmed video with all lines and circles burned in">🎬 Save video</button>
+          <button id="save-glf-btn" class="btn primary">💾 Save .glf</button>
+        </div>
       </div>
       <p id="glf-status" class="glf-status" hidden></p>
       <div id="overlay-content" class="overlay-content hidden">

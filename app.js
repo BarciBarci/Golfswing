@@ -1,7 +1,9 @@
 'use strict';
 
 // App version – keep in sync with CHANGELOG.md and the git tag.
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
+// Release name – shown as a badge in the header.
+const APP_EDITION = 'David Edition';
 
 /* ============================================================
  * Golf Swing Analysis
@@ -53,6 +55,7 @@ const exportBtn = $('export-btn');
 const importBtn = $('import-btn');
 const importInput = $('import-input');
 const saveGlfBtn = $('save-glf-btn');
+const saveVideoBtn = $('save-video-btn');
 const glfStatus = $('glf-status');
 const clearAllBtn = $('clear-all-btn');
 
@@ -476,7 +479,7 @@ function toCanvas(e) {
 }
 
 function onPointerDown(e) {
-  if (!video.src || state.mode !== 'analysis' || state.pointerId !== null) return;
+  if (!video.src || state.mode !== 'analysis' || state.recording || state.pointerId !== null) return;
   e.preventDefault();
   state.pointerId = e.pointerId;
   try {
@@ -595,19 +598,38 @@ function draw() {
 }
 
 function paintOverlay(o, lineWidth, preview) {
-  ctx.strokeStyle = o.color;
-  ctx.lineWidth = lineWidth;
-  ctx.setLineDash(preview ? [10, 8] : []);
-  ctx.beginPath();
+  paintOverlayOn(ctx, o, lineWidth, preview);
+}
+
+// Draw a single overlay into any 2D context.
+function paintOverlayOn(c, o, lineWidth, preview) {
+  c.strokeStyle = o.color;
+  c.lineWidth = lineWidth;
+  c.setLineDash(preview ? [10, 8] : []);
+  c.beginPath();
   const [a, b] = o.pts;
   if (o.type === 'line') {
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
   } else {
     const r = Math.hypot(b.x - a.x, b.y - a.y);
-    ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+    c.arc(a.x, a.y, r, 0, Math.PI * 2);
   }
-  ctx.stroke();
+  c.stroke();
+}
+
+// Paint every overlay that is visible at time t into an arbitrary 2D context.
+// Overlay coordinates are stored in native video pixels, so the target canvas
+// must use the video's native size (both the on-screen canvas and the video
+// export canvas do). Used by the video export to burn the shapes into the
+// picture.
+function paintOverlaysAt(c, width, t) {
+  const baseLw = Math.max(2, width / 300);
+  for (const o of state.overlays) {
+    if (!o.visible) continue;
+    if (t < o.start || t > o.end) continue;
+    paintOverlayOn(c, o, baseLw * (o.width || 1), false);
+  }
 }
 
 // ---------- Moving points ----------
@@ -1173,6 +1195,245 @@ function recordTrimmedRange(onProgress) {
   });
 }
 
+// Record the trimmed range with the lines and circles painted into the
+// picture (a "burned-in" overlay video). The video is played through once in
+// real time; every frame is drawn into an offscreen canvas together with the
+// overlays that are visible at that moment, and the canvas is recorded with
+// MediaRecorder. The export keeps the source video's native resolution exactly
+// (no downscaling). The output is video-only (no audio), like the other
+// exports. Every path either resolves with the recorded video or rejects with
+// an error.
+function recordCompositeRange(onProgress) {
+  return new Promise((resolve, reject) => {
+    const supportsCanvasStream =
+      typeof HTMLCanvasElement !== 'undefined' &&
+      typeof HTMLCanvasElement.prototype.captureStream === 'function';
+    if (typeof MediaRecorder === 'undefined' || !supportsCanvasStream) {
+      reject(new Error('unsupported'));
+      return;
+    }
+    const dur = video.duration || 0;
+    const s = Math.max(0, Math.min(state.trim.start, dur));
+    const e = isFinite(state.trim.end) ? Math.min(state.trim.end, dur) : dur;
+    const eFinite = isFinite(e);
+    if (e - s < 0.1) {
+      reject(new Error('short'));
+      return;
+    }
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!w || !h) {
+      reject(new Error('unsupported'));
+      return;
+    }
+
+    // Preserve the trimmed video's native resolution exactly: the recording
+    // canvas uses the same pixel size as the source, so the exported video is
+    // never downscaled. The small on-screen preview below only affects CSS
+    // display size, not the captured resolution.
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    // Some devices cap the canvas size (memory limits, especially on phones).
+    // If that happens, refuse instead of silently exporting a smaller video.
+    if (out.width !== w || out.height !== h) {
+      reject(new Error('resolution'));
+      return;
+    }
+    const octx = out.getContext('2d');
+    if (!octx) {
+      reject(new Error('unsupported'));
+      return;
+    }
+    octx.lineCap = 'round';
+    octx.lineJoin = 'round';
+
+    // Show a small live preview of what is being recorded. Keeping the canvas
+    // in the DOM also makes canvas capture reliable on Safari/iOS.
+    const pw = 150;
+    out.style.cssText =
+      'position:fixed;bottom:12px;right:12px;' +
+      'width:' + pw + 'px;height:' + Math.round((pw * h) / w) + 'px;' +
+      'border:2px solid var(--accent);border-radius:8px;background:#000;' +
+      'box-shadow:0 4px 16px rgba(0,0,0,0.6);pointer-events:none;' +
+      'z-index:2147483647;';
+    document.body.appendChild(out);
+
+    const tol = Math.min(0.4, Math.max(0.05, (e - s) * 0.05));
+    const prevRate = video.playbackRate;
+    const wasMuted = video.muted;
+    video.pause();
+    video.playbackRate = 1;
+    // Muted playback is always allowed, so recording also works on file://
+    // pages without a fresh user gesture. (The export is video-only anyway.)
+    video.muted = true;
+
+    let rec = null;
+    let mime = '';
+    let chunks = [];
+    let settled = false;
+    let rafId = null;
+    let lastPos = null;
+    let sawAdvance = false;
+    let stallTicks = 0;
+    let resolveTimer = null;
+
+    // Draw the current video frame plus all overlays visible at time t.
+    const drawFrame = (t) => {
+      try {
+        octx.drawImage(video, 0, 0, w, h);
+      } catch (err) {
+        /* frame not ready yet */
+      }
+      paintOverlaysAt(octx, w, t);
+    };
+
+    const cleanup = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      clearTimeout(overallTimeout);
+      if (resolveTimer !== null) {
+        clearTimeout(resolveTimer);
+        resolveTimer = null;
+      }
+      video.removeEventListener('ended', onEnded);
+      video.muted = wasMuted;
+      if (out.parentNode) out.parentNode.removeChild(out);
+    };
+
+    // Single exit point: restore the video state and either resolve or reject.
+    // The result carries the source size so the UI can compare it with what
+    // the platform encoder actually produced.
+    const buildResult = (blob) => ({ blob, srcW: w, srcH: h });
+    const settle = (result, err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      video.playbackRate = prevRate;
+      try {
+        if (rec && rec.state !== 'inactive') rec.stop();
+      } catch (err2) {
+        /* ignore */
+      }
+      if (err) reject(err);
+      else resolve(result);
+    };
+
+    const finish = () => {
+      if (settled) return;
+      const blob = new Blob(chunks, { type: (rec && rec.mimeType) || mime || 'video/webm' });
+      if (!chunks.length || blob.size < 100) settle(null, new Error('empty'));
+      else settle(buildResult(blob), null);
+    };
+
+    const stopRecording = () => {
+      video.pause();
+      if (rec && rec.state !== 'inactive') {
+        rec.stop();
+        // Safety: MediaRecorder must always produce a result. If onstop does
+        // not fire within 3 s (a known Chromium quirk), finish with the chunks
+        // collected so far instead of hanging.
+        if (resolveTimer === null) {
+          resolveTimer = setTimeout(finish, 3000);
+        }
+      }
+    };
+    const onEnded = () => stopRecording();
+    video.addEventListener('ended', onEnded);
+
+    // Last safety net: never hang forever. When the total duration is unknown
+    // (some WebM files report Infinity), fall back to a fixed generous limit.
+    const overallTimeout = setTimeout(() => {
+      if (settled) return;
+      const blob = new Blob(chunks, { type: (rec && rec.mimeType) || mime || 'video/webm' });
+      if (!chunks.length || blob.size < 100) settle(null, new Error('timeout'));
+      else settle(buildResult(blob), null);
+    }, eFinite ? Math.max(30000, (e - s) * 2000 + 15000) : 120000);
+
+    const onTick = () => {
+      if (settled) return;
+      const pos = video.currentTime;
+      drawFrame(pos);
+      if (video.ended || pos >= e - tol) {
+        stopRecording();
+        return;
+      }
+      if (lastPos === null) {
+        lastPos = pos;
+      } else if (pos === lastPos) {
+        stallTicks++;
+        // Same stall handling as recordTrimmedRange: give the decoder a moment
+        // to start, treat a stall near the end as the real content ending.
+        const threshold = sawAdvance ? 20 : 180;
+        if (stallTicks > threshold) {
+          if (!sawAdvance) {
+            settle(null, new Error('playback'));
+            return;
+          }
+          const pct = Math.min(100, Math.round(((pos - s) / (e - s)) * 100));
+          if (pct >= 90 || pos >= e - tol || (!eFinite && pos > s + 0.3)) {
+            stopRecording();
+          } else {
+            settle(null, new Error('playback'));
+          }
+          return;
+        }
+      } else {
+        lastPos = pos;
+        sawAdvance = true;
+        stallTicks = 0;
+      }
+      const pct = eFinite
+        ? Math.min(100, Math.round(((pos - s) / (e - s)) * 100))
+        : Math.round((pos - s) * 10) / 10; // seconds when the total is unknown
+      if (onProgress) onProgress(pct, !eFinite);
+      rafId = requestAnimationFrame(onTick);
+    };
+
+    seekAndWait(s, () => {
+      if (settled) return;
+      drawFrame(s); // make sure the first frame is on the canvas
+      let stream;
+      try {
+        const fps = Math.min(60, Math.max(24, Math.round(state.fps) || 30));
+        stream = out.captureStream(fps);
+      } catch (err) {
+        settle(null, err);
+        return;
+      }
+      mime = pickMime();
+      try {
+        rec = new MediaRecorder(
+          stream,
+          mime ? { mimeType: mime, videoBitsPerSecond: 8000000 } : { videoBitsPerSecond: 8000000 }
+        );
+      } catch (err) {
+        settle(null, err);
+        return;
+      }
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size) chunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        if (resolveTimer !== null) {
+          clearTimeout(resolveTimer);
+          resolveTimer = null;
+        }
+        finish();
+      };
+      try {
+        rec.start(250);
+        video.play().catch(() => settle(null, new Error('playback')));
+        rafId = requestAnimationFrame(onTick);
+      } catch (err) {
+        settle(null, err);
+      }
+    });
+  });
+}
+
 function exportTrimmedVideo() {
   if (state.recording) return;
   if (
@@ -1413,6 +1674,12 @@ function applyGlfProject(meta) {
   setMode('analysis');
 }
 
+// Both export buttons are disabled while a recording is running.
+function setExportButtonsDisabled(disabled) {
+  saveGlfBtn.disabled = disabled;
+  saveVideoBtn.disabled = disabled;
+}
+
 async function saveGlf() {
   if (state.recording) return;
   if (!state.sourceBlob) {
@@ -1446,6 +1713,7 @@ async function saveGlf() {
     glfStatus.hidden = false;
     glfStatus.textContent = 'Preparing trimmed video…';
     state.recording = true;
+    setExportButtonsDisabled(true);
     try {
       videoBlob = await recordTrimmedRange((pct, unknownEnd) => {
         glfStatus.textContent = unknownEnd
@@ -1454,6 +1722,7 @@ async function saveGlf() {
       });
     } catch (err) {
       state.recording = false;
+      setExportButtonsDisabled(false);
       const code = err && err.message;
       glfStatus.textContent =
         code === 'playback'
@@ -1466,6 +1735,7 @@ async function saveGlf() {
       return;
     }
     state.recording = false;
+    setExportButtonsDisabled(false);
     shift = s;
     trimMeta = { start: 0, end: null }; // the embedded video is already trimmed
   }
@@ -1500,6 +1770,122 @@ async function saveGlf() {
   const blob = new Blob([header, videoBlob], { type: 'application/octet-stream' });
   downloadBlob(blob, 'swing-analysis.glf');
   glfStatus.hidden = true;
+}
+
+// Read the real pixel size of a recorded video. The browser/OS encoder decides
+// the final output size (hardware H.264 encoders and mobile canvas limits can
+// differ), so the export reports what was actually produced instead of
+// assuming the native size was kept.
+function probeVideoSize(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const v = document.createElement('video');
+    let done = false;
+    let timer = null;
+    const finish = (size) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(size);
+    };
+    timer = setTimeout(() => finish(null), 5000);
+    v.preload = 'metadata';
+    v.muted = true;
+    v.onloadedmetadata = () =>
+      finish(v.videoWidth && v.videoHeight ? { w: v.videoWidth, h: v.videoHeight } : null);
+    v.onerror = () => finish(null);
+    v.src = url;
+  });
+}
+
+// Export the trimmed range as a normal video file with the lines and circles
+// burned into the picture. Time windows and visibility are respected, so the
+// result looks exactly like the analysis playback.
+function exportOverlayVideo() {
+  if (state.recording) return;
+  if (!state.sourceBlob) {
+    alert('No video loaded – please open a video first.');
+    return;
+  }
+  if (
+    typeof MediaRecorder === 'undefined' ||
+    typeof HTMLCanvasElement === 'undefined' ||
+    typeof HTMLCanvasElement.prototype.captureStream !== 'function'
+  ) {
+    glfStatus.hidden = false;
+    glfStatus.textContent =
+      'Saving a video with overlays is not supported by this browser.';
+    return;
+  }
+  const dur = video.duration || 0;
+  const s = Math.max(0, Math.min(state.trim.start, dur));
+  const e = isFinite(state.trim.end) ? Math.min(state.trim.end, dur) : dur;
+  if (e - s < 0.1) {
+    glfStatus.hidden = false;
+    glfStatus.textContent = 'The range is too short – check the start and end.';
+    return;
+  }
+
+  const count = state.overlays.length;
+  state.recording = true;
+  glfStatus.hidden = false;
+  glfStatus.textContent = 'Preparing video export…';
+  setExportButtonsDisabled(true);
+
+  recordCompositeRange((pct, unknownEnd) => {
+    glfStatus.textContent = unknownEnd
+      ? 'Exporting video… ' + pct + ' s'
+      : 'Exporting video… ' + pct + ' %';
+  })
+    .then(async (result) => {
+      const blob = result.blob;
+      state.recording = false;
+      setExportButtonsDisabled(false);
+      downloadBlob(blob, 'golf-swing-overlay.' + extFor(blob.type));
+      // Put the playhead back at the start of the exported range so the swing
+      // can be watched again right away.
+      try {
+        video.currentTime = s;
+      } catch (err) {
+        /* ignore */
+      }
+      updateScrubber();
+      updateTimeDisplay();
+      draw();
+
+      // Report the size the platform actually encoded, so a browser/OS that
+      // has to adjust the resolution is visible instead of silent.
+      const info = await probeVideoSize(blob);
+      let msg = 'Video saved' + (count ? ' with ' + count + ' overlay(s)' : '');
+      if (info && (info.w !== result.srcW || info.h !== result.srcH)) {
+        msg +=
+          ' – your browser encoded it at ' + info.w + '×' + info.h +
+          ' instead of the source ' + result.srcW + '×' + result.srcH + '.';
+      } else if (info) {
+        msg += ' – native resolution ' + info.w + '×' + info.h + ' kept.';
+      } else {
+        msg += ' – requested resolution ' + result.srcW + '×' + result.srcH + '.';
+      }
+      glfStatus.textContent = msg;
+    })
+    .catch((err) => {
+      state.recording = false;
+      setExportButtonsDisabled(false);
+      const code = err && err.message;
+      glfStatus.textContent =
+        code === 'unsupported'
+          ? 'Saving a video with overlays is not supported by this browser.'
+          : code === 'resolution'
+            ? 'This device cannot hold the video at its native resolution in memory. Please try a smaller video.'
+            : code === 'playback'
+              ? 'Playback stalled – the video could not be played through. Please try again.'
+              : code === 'timeout'
+                ? 'Video export timed out – please try again.'
+                : code === 'empty'
+                  ? 'Video export failed – no video data was captured. Please try again.'
+                  : 'Video export failed. Please try again.';
+    });
 }
 
 // ---------- Export / Import ----------
@@ -1612,6 +1998,8 @@ function onKeydown(e) {
 function init() {
   const versionEl = $('app-version');
   if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
+  const editionEl = $('app-edition');
+  if (editionEl) editionEl.textContent = APP_EDITION;
 
   buildColorRow();
 
@@ -1758,6 +2146,7 @@ function init() {
 
   exportBtn.addEventListener('click', exportOverlays);
   saveGlfBtn.addEventListener('click', saveGlf);
+  saveVideoBtn.addEventListener('click', exportOverlayVideo);
   importBtn.addEventListener('click', () => importInput.click());
   importInput.addEventListener('change', () => {
     if (importInput.files[0]) importOverlays(importInput.files[0]);

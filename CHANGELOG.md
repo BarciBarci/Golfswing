@@ -6,6 +6,21 @@ The current version is defined in `app.js` (`APP_VERSION`) and shown in the
 footer of the app. When releasing: bump `APP_VERSION` here and in `app.js`,
 then create a git tag `vX.Y.Z`.
 
+## [1.2.0] – 2026-12-07 – “David Edition”
+
+### Added
+- **Video export with burned-in overlays** – new **“🎬 Save video”** button next
+  to “💾 Save .glf”: records the trimmed range once in real time and saves the
+  lines and circles painted directly into the picture as a regular video file
+  (WebM in Chrome/Firefox, MP4 in Safari). Per-overlay time windows and
+  visibility are respected, a progress indicator is shown, and both export
+  buttons are disabled while the recording runs. The exported video keeps the
+  **native resolution of the trimmed video** (no downscaling); the actual size
+  produced by the browser/OS encoder is verified after saving and shown in the
+  status line. If a device cannot allocate the native-size canvas, the export
+  refuses instead of silently exporting a smaller video.
+- The release is named **David Edition** and shows that badge in the header.
+
 ## [1.1.0] – 2026-10-19
 
 ### Fixed

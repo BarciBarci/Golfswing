@@ -1,0 +1,3 @@
+David Edition: export the trimmed swing with the lines and circles burned into
+the picture as a normal video file ("Save video") – next to the existing .glf
+project export. Ideal for sharing the analysis with your coach.

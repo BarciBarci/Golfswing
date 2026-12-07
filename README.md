@@ -8,9 +8,10 @@ The app is a pure **static website** (HTML/CSS/JavaScript, no build step) – it
 runs locally in the browser, on desktop as well as on iPhone/iPad (iOS) and
 Android. **Nothing is uploaded**; all data stays on your device.
 
-**Current version: 1.1.0** – see [CHANGELOG.md](CHANGELOG.md) for the version
-history. The version is shown in the footer of the app and maintained in
-`app.js` (`APP_VERSION`).
+**Current version: 1.2.0 “David Edition”** – see [CHANGELOG.md](CHANGELOG.md)
+for the version history. The version is shown in the footer of the app and
+maintained in `app.js` (`APP_VERSION`); the edition name is shown as a badge in
+the header.
 
 ## Features
 
@@ -26,6 +27,7 @@ history. The version is shown in the footer of the app and maintained in
 - ↩ **Undo**, delete individually or all, visibility toggle per element
 - 💾 **Export/import** overlays as JSON (e.g., to share with your coach)
 - 📦 **.glf project format**: save the video together with the trim and all overlays in one file and reopen it later – lossless, because the original video is included
+- 🎬 **Video export with overlays**: save the trimmed swing with all lines and circles **burned into the picture** as a normal video file – ready to share with your coach
 - ⌨️ **Keyboard**: `Space` play/pause · `←`/`→` single frame · `L`/`C`/`M` tool · `[`/`]` thickness · `Esc` cancel · `Ctrl+Z` undo
 
 ## Use on your phone (iPhone / Android)
@@ -107,7 +109,7 @@ python3 -m http.server 8000
 3. **Step 2 – Analysis:** set the speed (e.g. 0.25×), jump with the slider or step frame by frame (`⏮`/`⏭`). The slider is limited to the trimmed range; at its end playback jumps back to the trim start.
 4. Choose the 📏 or ⭕ tool, pick a color and stroke width (▬), and draw directly on the video.
 5. In the **Overlays** list, set a time window per element, toggle visibility, adjust width, or delete it.
-6. Optionally, **export**/import the overlays as JSON, or save the whole project as a **.glf** file.
+6. Optionally, **export**/import the overlays as JSON, save the whole project as a **.glf** file, or export the trimmed swing with **burned-in lines and circles** as a video (“🎬 Save video”).
 
 **Tip for posture analysis:** Pause e.g. at the top of the backswing, draw a
 line along the spine, and set the time window (from/to) tightly around that
@@ -200,7 +202,37 @@ storage or a USB stick rather than email.
 
 **Difference to “Save as file”:** “Save as file” creates a standalone,
 re-encoded video without overlays; “Save .glf” saves the complete, editable
-project with all lines and circles.
+project with all lines and circles; “🎬 Save video” creates a video with the
+lines and circles burned into the picture (see below).
+
+## Export as video with burned-in lines and circles
+
+Next to **“💾 Save .glf”**, the **“🎬 Save video”** button creates a regular
+video file in which the lines and circles are **painted directly into the
+picture**:
+
+- It records exactly the **trimmed range** (the whole video if no trim is set)
+  and bakes in all visible overlays, including their **time windows** – the
+  result looks like the analysis playback.
+- The export requests the **native resolution of the trimmed video** (e.g.
+  1920×1080 in → 1920×1080 out). The final encoded size is up to the
+  browser/OS encoder; after saving, the status line reports what was actually
+  produced (“native resolution … kept”, or the size your browser used instead).
+  If the device cannot allocate a canvas at the native size (memory limit,
+  e.g. very large 4K/8K videos on phones), the export stops with a clear
+  message instead of silently downscaling. The small preview shown during
+  recording is only a display thumbnail.
+- The format is the same as “Save as file” (**WebM** in Chrome/Firefox, **MP4**
+  in Safari). The file is called `golf-swing-overlay.webm`/`.mp4`.
+- Recording happens **in real time**, so exporting a 6‑second swing takes about
+  6 seconds. A progress indicator is shown in the Overlays panel and the export
+  buttons are disabled while it runs.
+- The video is **video-only** (no audio) and **not editable** – for later
+  editing keep using the **.glf** project.
+
+**Tip:** Use the per-overlay time windows to show a line or circle only for the
+part of the swing where it matters; exactly that timing is preserved in the
+exported video.
 
 ## Notes
 
@@ -223,9 +255,18 @@ project with all lines and circles.
   range (WebM in Chrome/Firefox, MP4 in Safari). Recording runs in real time.
   In browsers without support, trimming still works – the cut is then just
   applied for the analysis.
+- **Resolution across browsers and OS:** The export always requests the
+  native size of the trimmed video. All current browsers (Chrome/Edge on
+  Windows/Android, Firefox, Safari on macOS/iOS) capture a canvas at its
+  backing-store size, so the output normally matches the source exactly.
+  The **actual encoded size is shown in the status line** after saving, so a
+  platform whose hardware encoder adjusts the resolution is visible instead of
+  silent. Very large frames (8K) may exceed a phone's canvas/memory limit; the
+  app then stops with a message rather than exporting a smaller video.
 - **No audio in recorded videos:** the re-encoded trimmed videos (both “Save
-  as file” and the trimmed video embedded in a .glf) are video-only – they do
-  not contain the original sound track.
+  as file” and the trimmed video embedded in a .glf) and the video export with
+  burned-in overlays (“🎬 Save video”) are video-only – they do not contain the
+  original sound track.
 - **Rotation:** Videos that carry rotation metadata (recorded by a phone
   camera) may be recorded sideways in Chrome. Converting such a video first
   (see the HEVC note above) bakes the rotation in and it records upright.
